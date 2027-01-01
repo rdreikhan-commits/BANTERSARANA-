@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  ArrowUpDown,
   CheckCircle2,
   Fuel,
   Loader2,
@@ -14,7 +15,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { POOL_STOP, POPULAR_DESTINATIONS, SERVICE_TYPES } from '../data/seed';
+import { POOL_STOP, POPULAR_DESTINATIONS, POPULAR_PICKUPS, SERVICE_TYPES } from '../data/seed';
 import { Booking, RouteStop, ServiceType } from '../types';
 import { calculateEstimate, fetchRoadRoute, geocodeSearch } from '../lib/calculator';
 import { buildWhatsAppLink, formatDuration, formatIDR, generateBookingCode } from '../lib/format';
@@ -229,7 +230,7 @@ export function CalculatorBookingPage() {
             Peta Rute, Estimasi BBM &amp; Booking
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Default keberangkatan dari Pool Garut. Tambah titik singgah wisata/ziarah untuk menghitung jarak &amp; biaya otomatis.
+            Pilih lokasi berangkat (jemput) dari mana saja, tujuan, serta titik singgah wisata/ziarah untuk menghitung jarak &amp; biaya BBM otomatis.
           </p>
         </div>
         <div className="inline-flex items-center gap-2 rounded-full bg-amber-50 px-3.5 py-1.5 text-xs font-bold text-amber-800 border border-amber-200">
@@ -276,8 +277,70 @@ export function CalculatorBookingPage() {
             ))}
           </div>
 
-          {/* Search Address / Popular Destinations */}
+          {/* Search Address / Popular Pickups & Destinations */}
           <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5 space-y-4">
+            {/* Explicit Berangkat & Tujuan Pickers */}
+            <div className="relative grid gap-2.5 sm:grid-cols-2">
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+                <div className="text-[10px] font-bold tracking-wide text-slate-400 uppercase">
+                  A · Berangkat Dari (Jemput)
+                </div>
+                <select
+                  value={POPULAR_PICKUPS.some((p) => p.id === pickupStop.id) ? pickupStop.id : 'custom'}
+                  onChange={(e) => {
+                    const found = POPULAR_PICKUPS.find((p) => p.id === e.target.value);
+                    if (found) setPickupStop(found);
+                  }}
+                  className="mt-0.5 w-full cursor-pointer bg-transparent text-xs font-bold text-slate-900 outline-none sm:text-sm"
+                >
+                  {!POPULAR_PICKUPS.some((p) => p.id === pickupStop.id) && (
+                    <option value="custom">{pickupStop.label}</option>
+                  )}
+                  {POPULAR_PICKUPS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const prevPickup = pickupStop;
+                  setPickupStop(destinationStop);
+                  setDestinationStop(prevPickup);
+                }}
+                title="Tukar titik berangkat & tujuan"
+                className="hidden h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-slate-200 bg-white text-slate-700 shadow-sm transition hover:bg-slate-900 hover:text-white sm:absolute sm:top-1/2 sm:left-1/2 sm:z-10 sm:flex sm:-translate-x-1/2 sm:-translate-y-1/2"
+              >
+                <ArrowUpDown className="h-3.5 w-3.5" />
+              </button>
+
+              <div className="rounded-2xl border border-red-200 bg-red-50/40 px-3.5 py-2.5">
+                <div className="text-[10px] font-bold tracking-wide text-red-400 uppercase">
+                  B · Tujuan Akhir
+                </div>
+                <select
+                  value={POPULAR_DESTINATIONS.some((d) => d.id === destinationStop.id) ? destinationStop.id : 'custom'}
+                  onChange={(e) => {
+                    const found = POPULAR_DESTINATIONS.find((d) => d.id === e.target.value);
+                    if (found) setDestinationStop(found);
+                  }}
+                  className="mt-0.5 w-full cursor-pointer bg-transparent text-xs font-bold text-slate-900 outline-none sm:text-sm"
+                >
+                  {!POPULAR_DESTINATIONS.some((d) => d.id === destinationStop.id) && (
+                    <option value="custom">{destinationStop.label}</option>
+                  )}
+                  {POPULAR_DESTINATIONS.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
             <div className="flex gap-2">
               <div className="relative flex-1">
                 <Search className="absolute top-3 left-3.5 h-4 w-4 text-slate-400" />
@@ -285,7 +348,7 @@ export function CalculatorBookingPage() {
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), handleSearch())}
-                  placeholder="Cari kota/lokasi tujuan (mis. Malioboro, Pangandaran)..."
+                  placeholder="Cari alamat/kota untuk Berangkat, Singgah, atau Tujuan..."
                   className="w-full rounded-2xl border border-slate-200 bg-slate-50 py-2.5 pr-4 pl-10 text-xs sm:text-sm outline-none focus:border-red-400 focus:bg-white"
                 />
               </div>
@@ -306,7 +369,17 @@ export function CalculatorBookingPage() {
                     className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-3 py-2 text-xs"
                   >
                     <span className="font-semibold text-slate-800">{res.label}</span>
-                    <div className="flex gap-1.5">
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPickupStop(res);
+                          setSearchResults([]);
+                        }}
+                        className="cursor-pointer rounded-full bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-slate-700"
+                      >
+                        Set Berangkat
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
@@ -335,7 +408,7 @@ export function CalculatorBookingPage() {
 
             <div>
               <div className="mb-2 text-[11px] font-bold tracking-wide text-slate-400 uppercase">
-                Tujuan Populer dari Garut
+                Tujuan Populer
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {POPULAR_DESTINATIONS.slice(0, 9).map((d) => (

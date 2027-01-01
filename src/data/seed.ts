@@ -7,6 +7,19 @@ export const POOL_STOP: RouteStop = {
   lng: 107.9022,
 };
 
+export const POPULAR_PICKUPS: RouteStop[] = [
+  POOL_STOP,
+  { id: 'garut-kota', label: 'Garut Kota / Alun-Alun Garut', lat: -7.2162, lng: 107.9016 },
+  { id: 'tarogong', label: 'Tarogong / Cipanas, Garut', lat: -7.1773, lng: 107.8781 },
+  { id: 'leles', label: 'Leles / Kadungora, Garut', lat: -7.1056, lng: 107.8935 },
+  { id: 'cibatu', label: 'Wanaraja / Cibatu, Garut', lat: -7.1036, lng: 107.9814 },
+  { id: 'limbangan', label: 'Limbangan, Garut', lat: -7.0378, lng: 107.9774 },
+  { id: 'bandung-pickup', label: 'Bandung Kota / Stasiun Bandung', lat: -6.9126, lng: 107.6024 },
+  { id: 'tasik-pickup', label: 'Tasikmalaya Kota', lat: -7.3274, lng: 108.2207 },
+  { id: 'soetta-pickup', label: 'Bandara Soekarno-Hatta (CGK)', lat: -6.1256, lng: 106.6559 },
+  { id: 'kertajati-pickup', label: 'Bandara Kertajati (KJT)', lat: -6.6562, lng: 108.1653 },
+];
+
 export const SERVICE_TYPES: ServiceType[] = [
   'Wisata',
   'Ziarah Wali Songo',

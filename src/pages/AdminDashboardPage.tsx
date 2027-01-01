@@ -1,8 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BarChart3,
   Bus,
   CalendarDays,
+  ChevronLeft,
+  ChevronRight,
   Download,
   FileText,
   Fuel,
@@ -12,11 +15,13 @@ import {
   Trash2,
   Users,
   Wallet,
+  X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { BookingStatus, Vehicle, VehicleCategory, VehicleStatus } from '../types';
-import { exportToCSV, formatDateID, formatIDR } from '../lib/format';
-import { POPULAR_DESTINATIONS } from '../data/seed';
+import { Booking, BookingStatus, ServiceType, Vehicle, VehicleCategory, VehicleStatus } from '../types';
+import { exportToCSV, formatDateID, formatIDR, generateBookingCode } from '../lib/format';
+import { POPULAR_DESTINATIONS, POPULAR_PICKUPS, SERVICE_TYPES } from '../data/seed';
+import { calculateEstimate, haversineKm } from '../lib/calculator';
 
 type AdminTab =
   | 'overview'
@@ -43,8 +48,10 @@ export function AdminDashboardPage() {
     addDriver,
     updateDriver,
     bookings,
+    addBooking,
     updateBookingStatus,
     assignCrewToBooking,
+    isVehicleAvailable,
     expenses,
     articles,
     addArticle,
@@ -52,9 +59,102 @@ export function AdminDashboardPage() {
     settings,
     updateSettings,
     resetDemoData,
+    showToast,
   } = useApp();
 
   const [tab, setTab] = useState<AdminTab>('overview');
+  const [calOffsetDays, setCalOffsetDays] = useState(0);
+
+  // Admin Manual Booking Modal (triggered from Kalender OK cells or "+ Pesankan Manual")
+  const [bookingModalOpen, setBookingModalOpen] = useState(false);
+  const [selectedCalBookingId, setSelectedCalBookingId] = useState<string | null>(null);
+  const [mVehicleId, setMVehicleId] = useState(vehicles[0]?.id ?? '');
+  const [mPickupDate, setMPickupDate] = useState(() => addDays(new Date(), 1));
+  const [mReturnDate, setMReturnDate] = useState(() => addDays(new Date(), 1));
+  const [mCustomerName, setMCustomerName] = useState('');
+  const [mCustomerPhone, setMCustomerPhone] = useState('');
+  const [mServiceType, setMServiceType] = useState<ServiceType>('Wisata');
+  const [mPickupId, setMPickupId] = useState(POPULAR_PICKUPS[0].id);
+  const [mDestId, setMDestId] = useState(POPULAR_DESTINATIONS[0].id);
+  const [mDriverId, setMDriverId] = useState('');
+  const [mStatus, setMStatus] = useState<BookingStatus>('DP Diterima');
+  const [mRoundTrip, setMRoundTrip] = useState(true);
+  const [mIncludeToll, setMIncludeToll] = useState(true);
+  const [mNotes, setMNotes] = useState('');
+
+  const openManualBooking = (vehicleId?: string, dateStr?: string) => {
+    setMVehicleId(vehicleId ?? vehicles[0]?.id ?? '');
+    const start = dateStr ?? addDays(new Date(), 1);
+    setMPickupDate(start);
+    setMReturnDate(start);
+    setMCustomerName('');
+    setMCustomerPhone('');
+    setMDriverId('');
+    setMStatus('DP Diterima');
+    setMNotes('');
+    setBookingModalOpen(true);
+  };
+
+  const modalVehicle = useMemo(
+    () => vehicles.find((v) => v.id === mVehicleId) ?? vehicles[0],
+    [vehicles, mVehicleId]
+  );
+  const modalPickupStop = POPULAR_PICKUPS.find((p) => p.id === mPickupId) ?? POPULAR_PICKUPS[0];
+  const modalDestStop = POPULAR_DESTINATIONS.find((d) => d.id === mDestId) ?? POPULAR_DESTINATIONS[0];
+  const modalAvailable = modalVehicle
+    ? isVehicleAvailable(modalVehicle.id, mPickupDate, mReturnDate < mPickupDate ? mPickupDate : mReturnDate)
+    : false;
+  const modalEstimate = useMemo(() => {
+    if (!modalVehicle) return null;
+    const estOneWayKm = Math.round(haversineKm(modalPickupStop, modalDestStop) * 1.32 * 10) / 10;
+    const estMinutes = Math.round((estOneWayKm / 48) * 60);
+    return calculateEstimate({
+      vehicle: modalVehicle,
+      oneWayKm: estOneWayKm,
+      oneWayMinutes: estMinutes,
+      roundTrip: mRoundTrip,
+      pickupDate: mPickupDate,
+      returnDate: mReturnDate < mPickupDate ? mPickupDate : mReturnDate,
+      includeTollEstimate: mIncludeToll,
+      settings,
+      isFallbackRoute: true,
+    });
+  }, [modalVehicle, modalPickupStop, modalDestStop, mRoundTrip, mPickupDate, mReturnDate, mIncludeToll, settings]);
+
+  const handleSaveManualBooking = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!modalVehicle || !modalEstimate) return;
+    if (!modalAvailable) {
+      showToast('Jadwal bentrok atau armada sedang servis! Pilih unit/tanggal lain.');
+      return;
+    }
+    const newBooking: Booking = {
+      id: `bk-${Date.now()}`,
+      code: generateBookingCode(),
+      createdAt: new Date().toISOString().slice(0, 10),
+      customerName: mCustomerName.trim(),
+      customerPhone: mCustomerPhone.trim() || '-',
+      customerEmail: 'admin-order@busbanter.id',
+      vehicleId: modalVehicle.id,
+      serviceType: mServiceType,
+      pickupDate: mPickupDate,
+      returnDate: mReturnDate < mPickupDate ? mPickupDate : mReturnDate,
+      pickupStop: modalPickupStop,
+      waypoints: [],
+      destinationStop: modalDestStop,
+      roundTrip: mRoundTrip,
+      includeTollEstimate: mIncludeToll,
+      extraNotes: mNotes.trim(),
+      paymentMethod: 'Transfer Bank',
+      status: mDriverId && mStatus === 'DP Diterima' ? 'Unit & Driver Ditugaskan' : mStatus,
+      assignedDriverId: mDriverId || undefined,
+      estimate: modalEstimate,
+    };
+    addBooking(newBooking);
+    setBookingModalOpen(false);
+  };
+
+  const selectedCalBooking = bookings.find((b) => b.id === selectedCalBookingId) ?? null;
 
   // KPI Metrics
   const kpi = useMemo(() => {
@@ -174,11 +274,11 @@ export function AdminDashboardPage() {
     setArtExcerpt('');
   };
 
-  // Calendar dates (12 days window starting -1 day)
+  // Calendar dates (12 days window starting -1 day + offset)
   const calendarDays = useMemo(() => {
     const base = new Date();
-    return Array.from({ length: 12 }, (_, i) => addDays(base, i - 1));
-  }, []);
+    return Array.from({ length: 12 }, (_, i) => addDays(base, i - 1 + calOffsetDays));
+  }, [calOffsetDays]);
 
   const exportFinanceCSV = () => {
     const header = ['Kode Booking', 'Pemesan', 'Layanan', 'Jarak (km)', 'Est. BBM (Rp)', 'Realisasi BBM (Rp)', 'Total Harga (Rp)', 'Status'];
@@ -337,6 +437,18 @@ export function AdminDashboardPage() {
       {/* BOOKINGS & PENUGASAN */}
       {tab === 'bookings' && (
         <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-extrabold text-slate-900">Daftar Booking &amp; Penugasan Kru</h2>
+              <p className="text-xs text-slate-500">Verifikasi pesanan masuk atau tambahkan pesanan langsung via telepon/WA.</p>
+            </div>
+            <button
+              onClick={() => openManualBooking()}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-red-500 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-red-600"
+            >
+              <Plus className="h-3.5 w-3.5" /> Pesankan Manual
+            </button>
+          </div>
           {bookings.map((bk) => (
             <div key={bk.id} className="rounded-3xl border border-slate-200 bg-white p-5 shadow-xs">
               <div className="grid gap-4 lg:grid-cols-12 lg:items-center">
@@ -430,13 +542,45 @@ export function AdminDashboardPage() {
       {/* CALENDAR ANTI-BENTROK */}
       {tab === 'calendar' && (
         <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white p-5 shadow-xs">
-          <div className="mb-4">
-            <h2 className="text-base font-extrabold text-slate-900">
-              Kalender Ketersediaan Armada (Anti-Bentrok)
-            </h2>
-            <p className="text-xs text-slate-500">
-              Matrix 12 hari ke depan untuk memantau unit yang sedang terpakai atau perawatan.
-            </p>
+          <div className="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+            <div>
+              <h2 className="text-base font-extrabold text-slate-900">
+                Kalender Ketersediaan Armada (Anti-Bentrok)
+              </h2>
+              <p className="text-xs text-slate-500">
+                Klik kotak <strong>OK</strong> untuk langsung memesan/menambahkan jadwal pada tanggal tersebut, atau klik <strong>BOK</strong> untuk mengelola pesanan.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center rounded-full border border-slate-200 bg-slate-50 p-1 text-xs font-bold">
+                <button
+                  onClick={() => setCalOffsetDays((d) => d - 7)}
+                  className="cursor-pointer rounded-full p-1.5 text-slate-600 hover:bg-white hover:text-slate-900"
+                  title="7 hari sebelumnya"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button
+                  onClick={() => setCalOffsetDays(0)}
+                  className="cursor-pointer rounded-full px-3 py-1 text-[11px] text-slate-700 hover:bg-white"
+                >
+                  Hari Ini
+                </button>
+                <button
+                  onClick={() => setCalOffsetDays((d) => d + 7)}
+                  className="cursor-pointer rounded-full p-1.5 text-slate-600 hover:bg-white hover:text-slate-900"
+                  title="7 hari berikutnya"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+              <button
+                onClick={() => openManualBooking()}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-red-500 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-red-600"
+              >
+                <Plus className="h-3.5 w-3.5" /> Pesankan Armada
+              </button>
+            </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] border-collapse text-xs">
@@ -470,24 +614,30 @@ export function AdminDashboardPage() {
                       const isMaint = veh.status === 'Servis';
                       return (
                         <td key={day} className="p-1 text-center">
-                          <div
+                          <button
+                            type="button"
+                            disabled={isMaint}
+                            onClick={() => {
+                              if (hit) setSelectedCalBookingId(hit.id);
+                              else openManualBooking(veh.id, day);
+                            }}
                             title={
                               hit
-                                ? `${hit.code}: ${hit.customerName} (${hit.status})`
+                                ? `${hit.code}: ${hit.customerName} (${hit.status}) — klik untuk kelola`
                                 : isMaint
                                 ? 'Perawatan / Servis'
-                                : 'Tersedia'
+                                : `Tersedia — klik untuk pesankan ${veh.name} pada ${formatDateID(day)}`
                             }
-                            className={`h-8 rounded-lg text-[10px] font-bold leading-8 ${
+                            className={`h-9 w-full rounded-lg text-[10px] font-bold transition ${
                               isMaint
-                                ? 'bg-amber-200 text-amber-900'
+                                ? 'cursor-not-allowed bg-amber-200 text-amber-900'
                                 : hit
-                                ? 'bg-red-500 text-white'
-                                : 'bg-emerald-50 text-emerald-700'
+                                ? 'cursor-pointer bg-red-500 text-white hover:bg-red-600'
+                                : 'cursor-pointer bg-emerald-50 text-emerald-700 hover:bg-emerald-500 hover:text-white'
                             }`}
                           >
                             {isMaint ? 'SRV' : hit ? 'BOK' : 'OK'}
-                          </div>
+                          </button>
                         </td>
                       );
                     })}
@@ -498,10 +648,10 @@ export function AdminDashboardPage() {
           </div>
           <div className="mt-4 flex flex-wrap gap-4 text-[11px] font-semibold text-slate-500">
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-3 w-3 rounded bg-emerald-100" /> OK = Tersedia
+              <span className="h-3 w-3 rounded bg-emerald-100" /> OK = Tersedia (klik untuk pesan)
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-3 w-3 rounded bg-red-500" /> BOK = Terbooking
+              <span className="h-3 w-3 rounded bg-red-500" /> BOK = Terbooking (klik untuk detail)
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="h-3 w-3 rounded bg-amber-200" /> SRV = Perawatan / Servis
@@ -923,6 +1073,322 @@ export function AdminDashboardPage() {
                   </button>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+      {/* ADMIN MANUAL BOOKING MODAL */}
+      {bookingModalOpen && (
+        <div className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-900/55 p-3 backdrop-blur-sm sm:p-4">
+          <form
+            onSubmit={handleSaveManualBooking}
+            className="animate-fade-up relative max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl space-y-4"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <span className="text-[11px] font-bold text-red-500 uppercase">Input Order Admin</span>
+                <h3 className="text-lg font-extrabold text-slate-900">Tambah / Pesankan Armada</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBookingModalOpen(false)}
+                className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-slate-100 text-slate-700 hover:bg-slate-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="mb-1 block font-bold text-slate-600">Pilih Armada</label>
+                <select
+                  value={mVehicleId}
+                  onChange={(e) => setMVehicleId(e.target.value)}
+                  className="w-full cursor-pointer rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 font-bold outline-none"
+                >
+                  {vehicles.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name} ({v.plateNumber}) — {v.capacity} kursi
+                    </option>
+                  ))}
+                </select>
+                {!modalAvailable && (
+                  <div className="mt-1.5 flex items-center gap-1.5 rounded-xl bg-amber-50 px-3 py-1.5 font-semibold text-amber-800">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    Bentrok jadwal atau unit sedang perawatan!
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <label className="block">
+                  <span className="mb-1 block font-bold text-slate-600">Tgl Berangkat</span>
+                  <input
+                    type="date"
+                    value={mPickupDate}
+                    onChange={(e) => setMPickupDate(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-bold"
+                    required
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block font-bold text-slate-600">Tgl Pulang</span>
+                  <input
+                    type="date"
+                    value={mReturnDate}
+                    min={mPickupDate}
+                    onChange={(e) => setMReturnDate(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-bold"
+                    required
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <label className="block">
+                  <span className="mb-1 block font-bold text-slate-600">Berangkat Dari</span>
+                  <select
+                    value={mPickupId}
+                    onChange={(e) => setMPickupId(e.target.value)}
+                    className="w-full cursor-pointer rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 font-semibold"
+                  >
+                    {POPULAR_PICKUPS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block font-bold text-slate-600">Tujuan</span>
+                  <select
+                    value={mDestId}
+                    onChange={(e) => setMDestId(e.target.value)}
+                    className="w-full cursor-pointer rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 font-semibold"
+                  >
+                    {POPULAR_DESTINATIONS.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <input
+                  value={mCustomerName}
+                  onChange={(e) => setMCustomerName(e.target.value)}
+                  placeholder="Nama pemesan / instansi *"
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 font-medium outline-none focus:border-red-400"
+                  required
+                />
+                <input
+                  value={mCustomerPhone}
+                  onChange={(e) => setMCustomerPhone(e.target.value)}
+                  placeholder="No. HP / WhatsApp *"
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 font-medium outline-none focus:border-red-400"
+                  required
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <select
+                  value={mServiceType}
+                  onChange={(e) => setMServiceType(e.target.value as ServiceType)}
+                  className="cursor-pointer rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 font-semibold"
+                >
+                  {SERVICE_TYPES.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={mDriverId}
+                  onChange={(e) => setMDriverId(e.target.value)}
+                  className="cursor-pointer rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 font-semibold"
+                >
+                  <option value="">— Tugaskan Driver (ops.) —</option>
+                  {drivers.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={mStatus}
+                  onChange={(e) => setMStatus(e.target.value as BookingStatus)}
+                  className="flex-1 cursor-pointer rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 font-bold"
+                >
+                  <option value="Menunggu Verifikasi">Menunggu Verifikasi</option>
+                  <option value="DP Diterima">DP Diterima</option>
+                  <option value="Unit & Driver Ditugaskan">Unit &amp; Driver Ditugaskan</option>
+                  <option value="Berjalan">Berjalan</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setMRoundTrip(!mRoundTrip)}
+                  className={`cursor-pointer rounded-xl border px-3 py-2 font-bold ${
+                    mRoundTrip ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 text-slate-600'
+                  }`}
+                >
+                  {mRoundTrip ? 'PP' : '1 Arah'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMIncludeToll(!mIncludeToll)}
+                  className={`cursor-pointer rounded-xl border px-3 py-2 font-bold ${
+                    mIncludeToll ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-slate-200 text-slate-600'
+                  }`}
+                >
+                  Tol
+                </button>
+              </div>
+
+              <textarea
+                rows={2}
+                value={mNotes}
+                onChange={(e) => setMNotes(e.target.value)}
+                placeholder="Catatan order (jam jemput, DP tunai/transfer, dll.)"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 outline-none focus:border-red-400"
+              />
+
+              {modalEstimate && (
+                <div className="flex items-center justify-between rounded-2xl bg-slate-900 px-4 py-3 text-white">
+                  <div>
+                    <div className="text-[10px] text-slate-300">
+                      {modalEstimate.totalDistanceKm} km · {modalEstimate.fuelLiters} L BBM ({formatIDR(modalEstimate.fuelCost)})
+                    </div>
+                    <div className="text-xs font-semibold text-slate-200">
+                      {modalEstimate.days} hari · DP 30%: {formatIDR(modalEstimate.dpAmount)}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[10px] text-slate-300">Total Est.</div>
+                    <div className="text-base font-extrabold text-red-400">
+                      {formatIDR(modalEstimate.totalPrice)}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={!modalAvailable}
+              className="w-full cursor-pointer rounded-full bg-red-500 py-3 text-sm font-bold text-white shadow-md hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Simpan &amp; Kunci Jadwal Kalender
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* CALENDAR BOOKING QUICK DETAIL MODAL */}
+      {selectedCalBooking && (
+        <div className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-900/55 p-4 backdrop-blur-sm">
+          <div className="animate-fade-up w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <span className="font-mono text-xs font-extrabold text-red-500">
+                  {selectedCalBooking.code}
+                </span>
+                <h3 className="text-lg font-extrabold text-slate-900">
+                  {selectedCalBooking.customerName}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {selectedCalBooking.serviceType} · {selectedCalBooking.customerPhone}
+                </p>
+              </div>
+              <button
+                onClick={() => setSelectedCalBookingId(null)}
+                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-slate-100 text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5 rounded-2xl bg-slate-50 p-3.5 text-xs">
+              <div>
+                Jadwal: <strong>{formatDateID(selectedCalBooking.pickupDate)} – {formatDateID(selectedCalBooking.returnDate)}</strong>
+              </div>
+              <div>Berangkat: <strong>{selectedCalBooking.pickupStop.label}</strong></div>
+              <div>Tujuan: <strong>{selectedCalBooking.destinationStop.label}</strong></div>
+              <div>
+                Estimasi Total: <strong className="text-red-600">{formatIDR(selectedCalBooking.estimate.totalPrice)}</strong>{' '}
+                (BBM {selectedCalBooking.estimate.fuelLiters} L)
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <label className="block">
+                <span className="mb-1 block font-bold text-slate-500">Status</span>
+                <select
+                  value={selectedCalBooking.status}
+                  onChange={(e) =>
+                    updateBookingStatus(selectedCalBooking.id, e.target.value as BookingStatus)
+                  }
+                  className="w-full cursor-pointer rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 font-bold"
+                >
+                  {[
+                    'Menunggu Verifikasi',
+                    'DP Diterima',
+                    'Unit & Driver Ditugaskan',
+                    'Berjalan',
+                    'Selesai',
+                    'Dibatalkan',
+                  ].map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="mb-1 block font-bold text-slate-500">Driver</span>
+                <select
+                  value={selectedCalBooking.assignedDriverId ?? ''}
+                  onChange={(e) =>
+                    assignCrewToBooking(
+                      selectedCalBooking.id,
+                      selectedCalBooking.vehicleId,
+                      e.target.value || undefined,
+                      selectedCalBooking.assignedConductorId
+                    )
+                  }
+                  className="w-full cursor-pointer rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 font-bold"
+                >
+                  <option value="">— Pilih —</option>
+                  {drivers.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                onClick={() => {
+                  updateBookingStatus(selectedCalBooking.id, 'Dibatalkan');
+                  setSelectedCalBookingId(null);
+                }}
+                className="flex-1 cursor-pointer rounded-full border border-red-200 bg-red-50 py-2.5 text-xs font-bold text-red-600 hover:bg-red-100"
+              >
+                Batalkan &amp; Bebaskan Slot
+              </button>
+              <button
+                onClick={() => setSelectedCalBookingId(null)}
+                className="flex-1 cursor-pointer rounded-full bg-slate-900 py-2.5 text-xs font-bold text-white hover:bg-slate-800"
+              >
+                Selesai
+              </button>
             </div>
           </div>
         </div>

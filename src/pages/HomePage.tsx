@@ -14,13 +14,14 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { POOL_STOP, POPULAR_DESTINATIONS, SERVICE_TYPES } from '../data/seed';
+import { POOL_STOP, POPULAR_DESTINATIONS, POPULAR_PICKUPS, SERVICE_TYPES } from '../data/seed';
 import { VehicleCategory } from '../types';
 import { VehicleCard } from '../components/VehicleCard';
 import { formatIDR } from '../lib/format';
 
 export function HomePage() {
   const { vehicles, articles, settings, setPage, openCalculatorWith } = useApp();
+  const [quickPickupId, setQuickPickupId] = useState(POPULAR_PICKUPS[0].id);
   const [quickDestId, setQuickDestId] = useState(POPULAR_DESTINATIONS[0].id);
   const [quickPickupDate, setQuickPickupDate] = useState(() => {
     const d = new Date();
@@ -36,9 +37,10 @@ export function HomePage() {
 
   const handleQuickSearch = (e: React.FormEvent) => {
     e.preventDefault();
+    const pickup = POPULAR_PICKUPS.find((p) => p.id === quickPickupId) ?? POOL_STOP;
     const dest = POPULAR_DESTINATIONS.find((d) => d.id === quickDestId) ?? POPULAR_DESTINATIONS[0];
     openCalculatorWith({
-      pickupStop: POOL_STOP,
+      pickupStop: pickup,
       destinationStop: dest,
       pickupDate: quickPickupDate,
       returnDate: quickReturnDate < quickPickupDate ? quickPickupDate : quickReturnDate,
@@ -83,14 +85,34 @@ export function HomePage() {
           {/* Floating Search / Quick Estimate Card */}
           <form
             onSubmit={handleQuickSearch}
-            className="relative z-10 mx-auto mt-8 max-w-4xl rounded-3xl border border-slate-200/80 bg-white p-3 shadow-xl shadow-slate-900/5 sm:p-4"
+            className="relative z-10 mx-auto mt-8 max-w-5xl rounded-3xl border border-slate-200/80 bg-white p-3 shadow-xl shadow-slate-900/5 sm:p-4"
           >
             <div className="grid gap-3 md:grid-cols-12 md:items-center">
-              <div className="flex items-center gap-2.5 rounded-2xl bg-slate-50 px-3.5 py-2.5 md:col-span-4">
+              <div className="flex items-center gap-2.5 rounded-2xl bg-slate-50 px-3.5 py-2.5 md:col-span-3">
+                <MapPin className="h-4 w-4 shrink-0 text-slate-900" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[10px] font-bold tracking-wide text-slate-400 uppercase">
+                    Berangkat Dari
+                  </div>
+                  <select
+                    value={quickPickupId}
+                    onChange={(e) => setQuickPickupId(e.target.value)}
+                    className="w-full cursor-pointer truncate bg-transparent text-xs font-bold text-slate-900 outline-none sm:text-sm"
+                  >
+                    {POPULAR_PICKUPS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label.replace('Pool Bus Banter, Jl. Terusan Pembangunan No. 56, ', 'Pool Garut — ')}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2.5 rounded-2xl bg-slate-50 px-3.5 py-2.5 md:col-span-3">
                 <MapPin className="h-4 w-4 shrink-0 text-red-500" />
                 <div className="min-w-0 flex-1">
                   <div className="text-[10px] font-bold tracking-wide text-slate-400 uppercase">
-                    Tujuan Populer
+                    Tujuan
                   </div>
                   <select
                     value={quickDestId}
@@ -106,40 +128,40 @@ export function HomePage() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2.5 rounded-2xl bg-slate-50 px-3.5 py-2.5 md:col-span-3">
+              <div className="flex items-center gap-2.5 rounded-2xl bg-slate-50 px-3.5 py-2.5 md:col-span-2">
                 <Calendar className="h-4 w-4 shrink-0 text-slate-500" />
                 <div className="min-w-0 flex-1">
                   <div className="text-[10px] font-bold tracking-wide text-slate-400 uppercase">
-                    Berangkat
+                    Tgl Berangkat
                   </div>
                   <input
                     type="date"
                     value={quickPickupDate}
                     onChange={(e) => setQuickPickupDate(e.target.value)}
-                    className="w-full bg-transparent text-xs font-bold text-slate-900 outline-none sm:text-sm"
+                    className="w-full bg-transparent text-xs font-bold text-slate-900 outline-none"
                   />
                 </div>
               </div>
 
-              <div className="flex items-center gap-2.5 rounded-2xl bg-slate-50 px-3.5 py-2.5 md:col-span-3">
+              <div className="flex items-center gap-2.5 rounded-2xl bg-slate-50 px-3.5 py-2.5 md:col-span-2">
                 <CalendarCheck className="h-4 w-4 shrink-0 text-slate-500" />
                 <div className="min-w-0 flex-1">
                   <div className="text-[10px] font-bold tracking-wide text-slate-400 uppercase">
-                    Pulang
+                    Tgl Pulang
                   </div>
                   <input
                     type="date"
                     value={quickReturnDate}
                     min={quickPickupDate}
                     onChange={(e) => setQuickReturnDate(e.target.value)}
-                    className="w-full bg-transparent text-xs font-bold text-slate-900 outline-none sm:text-sm"
+                    className="w-full bg-transparent text-xs font-bold text-slate-900 outline-none"
                   />
                 </div>
               </div>
 
               <button
                 type="submit"
-                className="flex h-full min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-2xl bg-red-500 px-5 py-3 text-sm font-bold text-white shadow-md shadow-red-500/25 transition hover:bg-red-600 md:col-span-2"
+                className="flex h-full min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-2xl bg-red-500 px-4 py-3 text-sm font-bold text-white shadow-md shadow-red-500/25 transition hover:bg-red-600 md:col-span-2"
               >
                 <span>Cek Biaya</span>
                 <ArrowRight className="h-4 w-4" />
